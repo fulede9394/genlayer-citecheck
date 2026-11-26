@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CiteCheck — Does This DOI Really Carry the Citation Pinned for It?</title>
+<meta name="description" content="A citation-verification service on GenLayer: pin what a DOI is supposed to say, and validators check the pin against the DOI's Crossref record, field by field.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-inner">
+    <div class="brand">
+      <div class="brand-mark">C</div>
+      <div>
+        <div class="brand-name">CiteCheck</div>
+        <div class="brand-sub">DOI citation verification on GenLayer</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span id="wallet-label" class="wallet-label">Not connected</span>
+      <button id="connect-btn" class="btn btn-primary">Connect wallet</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <h1>Does this DOI really say that?</h1>
+    <p class="hero-text">
+      Citations get copied wrong, DOIs get pasted from the wrong paper, and reference
+      lists get padded with entries nobody opened. CiteCheck makes the claim checkable:
+      you <strong>pin</strong> what a DOI is supposed to carry — title, publisher, year,
+      work type — on-chain, before anyone looks it up. GenLayer validators then fetch
+      the DOI's record from Crossref and compare every pinned field. The verdict and
+      the evidence are stored on-chain, for anyone to re-check.
+    </p>
+    <div class="stats" id="stats">
+      <div class="stat"><div class="stat-value" id="stat-checks">–</div><div class="stat-label">Checks submitted</div></div>
+      <div class="stat"><div class="stat-value" id="stat-fees">–</div><div class="stat-label">Fees collected (GEN)</div></div>
+      <div class="stat"><div class="stat-value">0.1 GEN</div><div class="stat-label">Flat fee per check</div></div>
+      <div class="stat"><div class="stat-value mono" id="stat-contract">–</div><div class="stat-label">Contract (StudioNet)</div></div>
+    </div>
+    <div id="status-line" class="status-line" role="status"></div>
+  </section>
+
+  <section class="card">
+    <h2>Submit a check</h2>
+    <p class="muted">Pin the citation exactly as it was claimed. The 0.1 GEN fee is attached automatically —
+      it is what the verification costs, whether the pin turns out right or wrong.</p>
+    <label>DOI <input id="c-doi" type="text" placeholder="10.1038/s41586-020-2649-2"></label>
+    <label>Expected title <input id="c-title" type="text" placeholder="Array programming with NumPy"></label>
+    <div class="row">
+      <label>Expected publisher <input id="c-publisher" type="text" placeholder="Springer Science and Business Media LLC"></label>
+      <label>Expected year <input id="c-year" type="number" min="1900" max="2100" step="1" placeholder="2020"></label>
+    </div>
+    <label>Expected work type
+      <input id="c-type" type="text" list="type-list" placeholder="journal-article">
+      <datalist id="type-list">
+        <option value="journal-article"></option>
+        <option value="book"></option>
+        <option value="book-chapter"></option>
+        <option value="proceedings-article"></option>
+        <option value="dataset"></option>
+        <option value="report"></option>
+      </datalist>
+    </label>
+    <button id="submit-btn" class="btn btn-primary btn-block">Submit check · 0.1 GEN</button>
+    <button id="prefill-btn" class="btn btn-ghost btn-block">Prefill the known-good example (NumPy, Nature 2020)</button>
+    <p class="hint">Change the year to 2019 on the same DOI and the same check comes back MISMATCH —
+      the record is real, the pin is wrong.</p>
+  </section>
+
+  <section>
+    <div class="section-head"><h2>Checks</h2><button id="refresh-btn" class="btn btn-ghost">Refresh</button></div>
+    <div id="checks" class="cards"><p class="muted">Loading from the contract…</p></div>
+  </section>
+
+  <section class="card how">
+    <h2>How the verdict works</h2>
+    <ol>
+      <li><strong>Commit first.</strong> The pin is stored on-chain before any lookup, so it cannot be adjusted after the record is seen.</li>
+      <li><strong>VERIFIED</strong> — the Crossref record exists and every pinned field matches it.</li>
+      <li><strong>MISMATCH</strong> — the record exists but at least one pinned field differs.</li>
+      <li><strong>NOT_FOUND</strong> — Crossref has no record for this DOI.</li>
+      <li><strong>INSUFFICIENT</strong> — the record could not be read well enough to compare.</li>
+      <li>Matching is tolerant where registries are messy — titles ignore case and punctuation, a publisher matches when either name contains the other — and strict where they are not: year and type must match exactly.</li>
+    </ol>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap footer-inner">
+    <span>CiteCheck — an Intelligent Contract product on GenLayer StudioNet.</span>
+    <span><a id="github-link" href="#" target="_blank" rel="noopener">GitHub</a> · <a id="explorer-link" href="#" target="_blank" rel="noopener">Contract explorer</a></span>
+  </div>
+</footer>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
