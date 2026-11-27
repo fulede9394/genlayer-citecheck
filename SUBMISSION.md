@@ -27,7 +27,7 @@ CiteCheck is a citation-verification service. A DOI alone proves nothing about w
 The seeded check on DOI 10.1038/s41586-020-2649-2 with the correct pin resolves VERIFIED (record: "Array programming with NumPy", Springer Science and Business Media LLC, 2020, journal-article; all pinned fields match). The same DOI pinned with year 2019 resolves MISMATCH (year differs, the rest match). DOI 10.1038/s41586-020-9999-9 resolves NOT_FOUND. Each submission collects the 0.1 GEN fee into the contract. All three are already executed on the linked contract — read checks 0, 1 and 2.
 
 ## Website (required)
-TBD — Vercel deployment URL
+https://genlayer-citecheck.vercel.app/
 
 ## GitHub
 https://github.com/fulede9394/genlayer-citecheck

@@ -1,6 +1,6 @@
 # CiteCheck — does this DOI really carry the citation pinned for it?
 
-**Live demo:** TBD (Vercel)
+**Live demo:** https://genlayer-citecheck.vercel.app/
 **Contract (StudioNet):** 0x972372A5F7513158E2bae204e553400299D253B9
 **Explorer:** https://explorer-studio.genlayer.com/address/0x972372A5F7513158E2bae204e553400299D253B9
 **Deploy tx:** 0x89df7212a899e5bb8d8e680e9f6d76dcc241a650c51f7647618c1f49dc66a1e8
