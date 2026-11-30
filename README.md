@@ -1,9 +1,9 @@
 # CiteCheck — does this DOI really carry the citation pinned for it?
 
 **Live demo:** https://genlayer-citecheck.vercel.app/
-**Contract (StudioNet):** 0x972372A5F7513158E2bae204e553400299D253B9
-**Explorer:** https://explorer-studio.genlayer.com/address/0x972372A5F7513158E2bae204e553400299D253B9
-**Deploy tx:** 0x89df7212a899e5bb8d8e680e9f6d76dcc241a650c51f7647618c1f49dc66a1e8
+**Contract (StudioNet):** 0xc2Ae4d0FbB677F0CbB266fA8166a2dfD223Cbc30
+**Explorer:** https://explorer-studio.genlayer.com/address/0xc2Ae4d0FbB677F0CbB266fA8166a2dfD223Cbc30
+**Deploy tx:** 0x5933e438209bfac4a40481f62c52f3e0d8d5b4ab8176ca63e7611884d6ed9591
 
 A citation-verification service on GenLayer: pin what a DOI
 is supposed to say, pay a flat 0.1 GEN fee, and let
@@ -32,18 +32,23 @@ done.
    makes the verdict worth reading.
 2. **Resolve.** `resolve_check` sends GenLayer validators
    to the DOI's record at Crossref, the public registry the
-   DOI resolves through, to compare every pinned field:
+   DOI resolves through. The validators extract the record's
+   fields and agree them under strict_eq; the comparison
+   against the pin is then deterministic code:
    - `VERIFIED` — the record exists and every pinned field
      matches it.
    - `MISMATCH` — the record exists but at least one pinned
      field differs from it.
-   - `NOT_FOUND` — Crossref has no record for this DOI.
+   - `NOT_FOUND` — the DOI does not exist: Crossref's index
+     lists no record for it and the DOI registry confirms
+     there is no handle for it.
    - `INSUFFICIENT` — the record could not be read well
-     enough to compare the pinned fields.
-3. **Read the evidence.** The verdict word is agreed under
-   strict_eq; what the record actually carries — and which
-   pinned fields matched or differed — is agreed under
-   prompt_comparative and stored with the check.
+     enough to compare the pinned fields, or the DOI exists
+     but Crossref holds no record for it.
+3. **Read the evidence.** The stored evidence is built from
+   the same extracted fields the verdict was computed from,
+   so it always names the record the verdict rests on —
+   and which pinned fields matched or differed.
 
 The verdict is about the pin, not about the paper: a real
 DOI with a wrong year pinned against it is a `MISMATCH`,
@@ -57,6 +62,33 @@ where they are not: titles compare ignoring case and
 punctuation; a publisher matches when either name contains
 the other (a registry's full legal name against the common
 short form); the year and the work type must match exactly.
+
+## How resolution stays honest
+
+Four failure modes are handled explicitly, because each of
+them once had a plausible wrong answer:
+
+- **A failed fetch is not an absence.** `NOT_FOUND` is
+  returned only after two independent confirmations that
+  there is nothing to find: Crossref's index (which answers
+  even for DOIs it does not hold) lists no record for the
+  DOI, and the DOI handle registry does not resolve it. A
+  DOI that exists but belongs to another registration
+  agency — a Zenodo/DataCite DOI, say — ends `INSUFFICIENT`,
+  with the evidence saying so.
+- **The lookup is bound to the pin.** The record Crossref
+  returns carries its own DOI; that identifier is compared
+  with the pinned DOI before any field is compared. A
+  lookup that comes back carrying a different identifier
+  ends `INSUFFICIENT` and proves nothing about the pin.
+- **No verdict comes from model prose.** The verdict is
+  computed from the record's parsed fields by deterministic
+  code — there is no free-form answer in which a word like
+  "VERIFIED" could be substring-matched out of a negation.
+- **DOIs are fetched as written.** Lookup URLs
+  percent-encode the metacharacters old DOIs carry in
+  their suffixes (`<`, `>`, `#`, …), so the identifier that
+  is checked is the identifier that was pinned.
 
 ## The app
 

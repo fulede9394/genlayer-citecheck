@@ -14,7 +14,7 @@ Developer Tools
 Pin what a DOI is supposed to say — title, publisher, year, type — and GenLayer validators check the pin against the DOI's Crossref record, field by field, for a 0.1 GEN fee.
 
 ## What is this project? (limit 1000)
-CiteCheck is a citation-verification service. A DOI alone proves nothing about what it points at: the claim "this DOI is the 2020 Nature paper on NumPy, published by Springer" only counts if the DOI's registry record actually says so. CiteCheck makes that claim checkable. The caller pins the expected metadata on-chain — DOI, title, publisher, year and work type — and pays a flat 0.1 GEN fee. GenLayer validators then fetch the DOI's record from Crossref, the registry the DOI resolves through, and compare every pinned field. The verdict is VERIFIED when every field matches, MISMATCH when the record exists but a pinned field differs, NOT_FOUND when Crossref has no record for the DOI, and INSUFFICIENT when the record cannot be read well enough to compare. Matching is tolerant where registries are messy (titles ignore case and punctuation; publisher names match by containment) and strict where they are not (year and type must match exactly). Evidence is stored with each check.
+CiteCheck is a citation-verification service. A DOI alone proves nothing about what it points at: the claim "this DOI is the 2020 Nature paper on NumPy, published by Springer" only counts if the DOI's registry record actually says so. The caller pins the expected metadata on-chain — DOI, title, publisher, year and work type — and pays a flat 0.1 GEN fee. Validators fetch the DOI's Crossref record and compare every pinned field deterministically. The verdict is VERIFIED when every field matches, MISMATCH when the record exists but a pinned field differs, NOT_FOUND only on confirmed absence (no record in Crossref's index and no handle in the DOI registry), and INSUFFICIENT when the record cannot be read to compare or the DOI belongs to another agency. Matching tolerates messy fields (titles ignore case and punctuation; publishers match by containment) and is strict where it counts (year and type exact). Evidence is stored with each check, from the same fields the verdict rests on.
 
 ## How-to steps
 1. Open the live demo (Website link below). The seeded checks load from the contract with no wallet connected.
@@ -33,11 +33,14 @@ https://genlayer-citecheck.vercel.app/
 https://github.com/fulede9394/genlayer-citecheck
 
 ## Contract link (optional field)
-https://explorer-studio.genlayer.com/address/0x972372A5F7513158E2bae204e553400299D253B9
+https://explorer-studio.genlayer.com/address/0xc2Ae4d0FbB677F0CbB266fA8166a2dfD223Cbc30
 
 ## Evidence
 - GitHub Repository (required): https://github.com/fulede9394/genlayer-citecheck
-- GenLayer Explorer Contract: https://explorer-studio.genlayer.com/address/0x972372A5F7513158E2bae204e553400299D253B9
+- GenLayer Explorer Contract: https://explorer-studio.genlayer.com/address/0xc2Ae4d0FbB677F0CbB266fA8166a2dfD223Cbc30
+
+## Resubmission reply — "What changes did you make?" (limit 1000)
+Resolution was rebuilt around confirmed absence, DOI binding and same-source evidence. NOT_FOUND now requires confirmed absence: Crossref's index and the DOI handle registry are checked, and it is returned only when the index lists no record and no handle exists; a failed fetch never reads as absence. A DOI registered with another agency (the DataCite/Zenodo DOI in check 6), a truncated or unreadable record, and an incomplete record all end INSUFFICIENT. The returned record's DOI is checked against the pinned DOI first; a different identifier ends INSUFFICIENT. Verdicts are computed by code from the parsed record fields — never read from free-form model output — and the evidence is built from the same fields, so it cannot conflict with the verdict. Lookup URLs percent-encode DOI metacharacters (the SICI DOI in check 4 resolves VERIFIED). Corrected contract: 0xc2Ae4d0FbB677F0CbB266fA8166a2dfD223Cbc30. Repository test cases cover all of the above plus the existing match/mismatch cases.
 
 ## Logo
 Optional in the form — none yet; one can be generated before submitting.

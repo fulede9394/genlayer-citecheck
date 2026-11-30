@@ -1,6 +1,7 @@
 # { "Depends": "py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6" }
 from genlayer import *
 import typing
+import json
 
 
 @gl.evm.contract_interface
@@ -18,6 +19,71 @@ def _pay(recipient: Address, amount: u256) -> None:
     # contract and is delivered when the transaction finalizes.
     if int(amount) > 0:
         _Wallet(recipient).emit_transfer(value=amount)
+
+
+def _norm_text(text: str) -> str:
+    # Comparison form for titles and publisher names: lower
+    # case, letters and digits only. Registries are messy
+    # about case and punctuation; they are not messy about
+    # the words themselves.
+    out = ""
+    for ch in text.lower():
+        if ch.isalnum():
+            out += ch
+    return out
+
+
+def _encode_doi_path(doi: str) -> str:
+    # Percent-encode the characters that would break or
+    # change the meaning of a lookup URL. Old DOIs carry
+    # characters like <, > and # in their suffixes; sent raw,
+    # the lookup would silently fetch something else or
+    # nothing at all. The characters Crossref itself keeps
+    # raw in DOI paths ( / ( ) : ; and friends ) stay raw.
+    out = doi.replace("%", "%25")
+    out = out.replace("<", "%3C")
+    out = out.replace(">", "%3E")
+    out = out.replace("#", "%23")
+    out = out.replace("?", "%3F")
+    out = out.replace('"', "%22")
+    out = out.replace(" ", "%20")
+    out = out.replace("[", "%5B")
+    out = out.replace("]", "%5D")
+    out = out.replace("\\", "%5C")
+    out = out.replace("^", "%5E")
+    out = out.replace("`", "%60")
+    out = out.replace("{", "%7B")
+    out = out.replace("|", "%7C")
+    out = out.replace("}", "%7D")
+    return out
+
+
+def _encode_query(doi: str) -> str:
+    # The same encoding, plus the characters that are safe
+    # in a path but structural inside a query string.
+    out = _encode_doi_path(doi)
+    out = out.replace("&", "%26")
+    out = out.replace("=", "%3D")
+    out = out.replace("+", "%2B")
+    return out
+
+
+def _year_of(msg: typing.Any) -> int:
+    # The record's publication year: print first, then
+    # online, then the generic issued/published dates.
+    # Returns 0 when the record carries no usable year.
+    for key in ("published-print", "published-online", "issued", "published"):
+        try:
+            node = msg.get(key)
+            if isinstance(node, dict):
+                parts = node.get("date-parts")
+                if isinstance(parts, list) and len(parts) > 0:
+                    first = parts[0]
+                    if isinstance(first, list) and len(first) > 0:
+                        return int(first[0])
+        except Exception:
+            pass
+    return 0
 
 
 class CiteCheck(gl.Contract):
@@ -51,22 +117,45 @@ class CiteCheck(gl.Contract):
                     matches it
       MISMATCH    - the record exists but at least one pinned
                     field differs from it
-      NOT_FOUND   - Crossref has no record for this DOI
+      NOT_FOUND   - the DOI does not exist: the DOI registry
+                    confirms there is no handle for it, and
+                    Crossref's index lists no record for it
       INSUFFICIENT - the record could not be read well enough
-                    to compare the pinned fields
+                    to compare the pinned fields, or the DOI
+                    exists but Crossref holds no record for
+                    it (a different registration agency)
 
     Matching is deliberately tolerant where registries are
     messy and strict where they are not: titles compare
     ignoring case and punctuation, a publisher matches when
     either name contains the other (a registry's full legal
     name against the common short form), and the year and the
-    work type must match exactly. The verdict word is agreed
-    under strict_eq; the evidence - the metadata actually
-    found, and which pinned fields matched or differed - is
-    agreed under prompt_comparative and stored with the
-    check, so a reader can see what the DOI really carries
-    without trusting the verdict alone. Fees accrue to the
-    contract and can be withdrawn by its owner.
+    work type must match exactly.
+
+    Resolution is deterministic about everything except the
+    fetch itself. Validators fetch the record and extract
+    its fields - the DOI it carries, title, publisher, year,
+    type - and agree that extraction under strict_eq; the
+    comparison against the pin is then plain code, and the
+    stored evidence is built from the same extracted fields,
+    so the evidence can never disagree with the verdict or
+    with the source. No verdict is ever read out of a
+    model's free-form answer. The record's own DOI is
+    checked against the pinned DOI before anything is
+    compared: a lookup that comes back carrying a different
+    identifier proves nothing about the pin. And a failed
+    fetch is never treated as absence: NOT_FOUND requires
+    the registry side to confirm, twice over, that there is
+    nothing to find - the DOI handle does not resolve, and
+    Crossref's index (which answers even for DOIs it does
+    not hold) lists no record for it. A DOI that resolves
+    but belongs to another agency, a record that arrives
+    truncated, a field the record simply does not carry -
+    all of those end INSUFFICIENT, with the evidence saying
+    which. Lookup URLs are built with the DOI's special
+    characters percent-encoded, so the identifier that is
+    checked is the identifier that was pinned. Fees accrue
+    to the contract and can be withdrawn by its owner.
     """
 
     owner: Address
@@ -108,6 +197,7 @@ class CiteCheck(gl.Contract):
         expected_type = expected_type.strip()
 
         assert doi.startswith("10."), "DOI must start with 10."
+        assert " " not in doi, "DOI must not contain spaces"
         assert len(doi) >= 8, "DOI too short"
         assert len(doi) <= 120, "DOI too long"
         assert len(expected_title) >= 5, "expected title too short"
@@ -144,67 +234,212 @@ class CiteCheck(gl.Contract):
         expected_publisher = self.expected_publishers[cid]
         expected_year = self.expected_years[cid]
         expected_type = self.expected_types[cid]
-        record_url = "https://api.crossref.org/works/" + doi
+        enc_doi = _encode_doi_path(doi)
+        record_url = "https://api.crossref.org/works/" + enc_doi
 
-        def judge_pin() -> str:
+        def fetch_record() -> str:
+            # Fetch the DOI's Crossref record and extract the
+            # fields the pin is compared against. Returns a
+            # small JSON document, or a failure code: THREW
+            # when the fetch itself failed, BADJSON when an
+            # answer came back that is not a readable record
+            # (truncated, malformed, or not a work record).
             try:
                 page = gl.nondet.web.render(record_url, mode="text")
             except Exception:
-                page = ""
-            prompt = f"""Compare a pinned citation against the Crossref registry record for its DOI, using only the record below.
-
-Pinned expectation:
-- DOI: {doi}
-- Title: {expected_title}
-- Publisher: {expected_publisher}
-- Publication year: {expected_year}
-- Work type: {expected_type}
-
-Crossref record:
-{page[:4000]}
-
-Compare every pinned field against the record:
-- Title: matches when the record's title is the same, ignoring case and punctuation.
-- Publisher: matches when either name contains the other, ignoring case (a full legal name against a common short form still matches).
-- Year: the record's publication year (print or online) must equal the pinned year exactly.
-- Type: the record's type must equal the pinned type exactly.
-
-Reply with exactly one word, nothing else:
-VERIFIED - the record exists and every pinned field matches
-MISMATCH - the record exists but at least one pinned field differs
-NOT_FOUND - there is no record for this DOI (the response is an error, empty, or states the DOI was not found)
-INSUFFICIENT - a record came back but it is too incomplete or unreadable to compare the pinned fields"""
-            raw = gl.nondet.exec_prompt(prompt).strip().upper()
-            if "NOT_FOUND" in raw or "NOT FOUND" in raw:
-                return "NOT_FOUND"
-            if "MISMATCH" in raw:
-                return "MISMATCH"
-            if "VERIFIED" in raw:
-                return "VERIFIED"
-            return "INSUFFICIENT"
-
-        verdict = gl.eq_principle.strict_eq(judge_pin)
-
-        def summarize_record() -> str:
+                return "THREW"
             try:
-                page = gl.nondet.web.render(record_url, mode="text")
+                data = json.loads(page)
             except Exception:
-                page = ""
-            prompt = f"""Summarize what the Crossref record for one DOI actually says, in one or two short sentences, using only the record below.
+                return "BADJSON"
+            if not isinstance(data, dict):
+                return "BADJSON"
+            msg = data.get("message")
+            if not isinstance(msg, dict):
+                return "BADJSON"
+            rec = {}
+            rec["doi"] = str(msg.get("DOI", ""))
+            titles = msg.get("title")
+            if isinstance(titles, list) and len(titles) > 0:
+                rec["title"] = str(titles[0])
+            else:
+                rec["title"] = ""
+            rec["publisher"] = str(msg.get("publisher", ""))
+            rec["type"] = str(msg.get("type", ""))
+            rec["year"] = _year_of(msg)
+            return json.dumps(rec, sort_keys=True)
 
-DOI: {doi}
-Pinned expectation: title "{expected_title}", publisher "{expected_publisher}", year {expected_year}, type "{expected_type}".
+        record_raw = gl.eq_principle.strict_eq(fetch_record)
 
-Crossref record:
-{page[:4000]}
+        verdict = ""
+        note = ""
 
-Name the title, publisher, publication year and type the record carries, and say which pinned fields match and which differ - for example: "Record: 'Array programming with NumPy', Springer Science and Business Media LLC, 2020, journal-article; all pinned fields match." If there is no record for this DOI, say exactly that."""
-            return gl.nondet.exec_prompt(prompt).strip()
+        if record_raw != "THREW" and record_raw != "BADJSON":
+            # The record arrived. Everything from here is
+            # deterministic comparison of the agreed fields
+            # against the pin - no model output is involved,
+            # so there is no verdict wording to misread.
+            rec = json.loads(record_raw)
+            found_title = rec["title"]
+            found_publisher = rec["publisher"]
+            found_type = rec["type"]
+            found_year = rec["year"]
+            found_doi = rec["doi"]
+            if found_doi.lower() != doi.lower():
+                # The lookup came back carrying a different
+                # identifier than the one that was pinned.
+                # That record proves nothing about this DOI.
+                verdict = self.INSUFFICIENT
+                note = (
+                    "Crossref answered with a record for DOI '"
+                    + found_doi
+                    + "', which is not the pinned DOI; the lookup could not be bound to the pin, so nothing was compared."
+                )
+            elif (
+                found_title == ""
+                or found_publisher == ""
+                or found_type == ""
+                or found_year == 0
+            ):
+                missing = []
+                if found_title == "":
+                    missing.append("title")
+                if found_publisher == "":
+                    missing.append("publisher")
+                if found_year == 0:
+                    missing.append("year")
+                if found_type == "":
+                    missing.append("type")
+                verdict = self.INSUFFICIENT
+                note = (
+                    "The Crossref record for this DOI is incomplete (missing: "
+                    + ", ".join(missing)
+                    + "), so the pinned fields cannot all be compared."
+                )
+            else:
+                diffs = []
+                if _norm_text(found_title) != _norm_text(expected_title):
+                    diffs.append("title")
+                pin_pub = _norm_text(expected_publisher)
+                rec_pub = _norm_text(found_publisher)
+                pub_match = (
+                    pin_pub != ""
+                    and rec_pub != ""
+                    and (pin_pub in rec_pub or rec_pub in pin_pub)
+                )
+                if not pub_match:
+                    diffs.append("publisher")
+                if found_year != int(expected_year):
+                    diffs.append("year")
+                if found_type.strip().lower() != expected_type.strip().lower():
+                    diffs.append("type")
+                record_desc = (
+                    "Crossref record: '"
+                    + found_title
+                    + "', "
+                    + found_publisher
+                    + ", "
+                    + str(found_year)
+                    + ", "
+                    + found_type
+                    + "."
+                )
+                if len(diffs) > 0:
+                    verdict = self.MISMATCH
+                    note = (
+                        record_desc
+                        + " Differing pinned fields: "
+                        + ", ".join(diffs)
+                        + "."
+                    )
+                else:
+                    verdict = self.VERIFIED
+                    note = record_desc + " Every pinned field matches."
+        else:
+            # No readable record. Absence has to be confirmed,
+            # never assumed from a failed fetch: the DOI
+            # handle registry and Crossref's index are asked
+            # separately, and both are agreed under strict_eq.
+            handle_url = "https://doi.org/api/handles/" + enc_doi
 
-        note = gl.eq_principle.prompt_comparative(
-            summarize_record,
-            principle="Two summaries are equivalent when they report the same found title, publisher, year and type, and the same set of pinned fields matching or differing. Different wording does not make them different.",
-        )
+            def fetch_handle() -> str:
+                try:
+                    page = gl.nondet.web.render(handle_url, mode="text")
+                except Exception:
+                    return "THREW"
+                parts = page.split('"responseCode":')
+                if len(parts) < 2:
+                    return "OTHER"
+                num = ""
+                for ch in parts[1].strip()[:4]:
+                    if ch.isdigit():
+                        num += ch
+                    else:
+                        break
+                if num == "1" or num == "200":
+                    return "EXISTS"
+                if num == "100":
+                    return "ABSENT"
+                return "OTHER"
+
+            handle = gl.eq_principle.strict_eq(fetch_handle)
+
+            list_url = (
+                "https://api.crossref.org/works?query.bibliographic="
+                + _encode_query(doi)
+                + "&rows=1"
+            )
+
+            def fetch_list() -> str:
+                # Crossref's index answers with HTTP 200 even
+                # for DOIs it does not hold, so its answer is
+                # positive evidence, one way or the other.
+                try:
+                    page = gl.nondet.web.render(list_url, mode="text")
+                except Exception:
+                    return "THREW"
+                try:
+                    data = json.loads(page)
+                except Exception:
+                    return "THREW"
+                if not isinstance(data, dict):
+                    return "THREW"
+                msg = data.get("message")
+                if not isinstance(msg, dict):
+                    return "THREW"
+                items = msg.get("items")
+                if isinstance(items, list) and len(items) > 0:
+                    first = items[0]
+                    if isinstance(first, dict):
+                        if str(first.get("DOI", "")).lower() == doi.lower():
+                            return "LIST_HAS"
+                return "LIST_EMPTY"
+
+            listing = gl.eq_principle.strict_eq(fetch_list)
+
+            if record_raw == "BADJSON":
+                verdict = self.INSUFFICIENT
+                note = "Crossref returned a response for this DOI that could not be read as a complete record (truncated or malformed); absence was not assumed."
+            elif handle == "EXISTS" and listing == "LIST_EMPTY":
+                verdict = self.INSUFFICIENT
+                note = "This DOI is registered - the DOI handle resolves - but Crossref holds no record for it; it belongs to a different registration agency, so there is nothing to compare the pin against."
+            elif listing == "LIST_EMPTY" and (
+                handle == "ABSENT" or handle == "THREW"
+            ):
+                # Confirmed absence, twice over: Crossref's
+                # index (which did answer) lists no record for
+                # the DOI, and the handle registry either said
+                # so outright or could not resolve the handle
+                # at all - its only success mode is proving
+                # existence, and it did not.
+                verdict = self.NOT_FOUND
+                note = "Confirmed absence: Crossref's index lists no record for this DOI, and the DOI registry has no handle for it."
+            elif listing == "LIST_HAS":
+                verdict = self.INSUFFICIENT
+                note = "Crossref's index lists a record for this DOI, but the record itself could not be fetched; this is a read failure, not an absence."
+            else:
+                verdict = self.INSUFFICIENT
+                note = "The registry could not be reached well enough to confirm whether this DOI exists; absence was not assumed."
 
         self.statuses[cid] = verdict
         self.evidence_notes[cid] = note

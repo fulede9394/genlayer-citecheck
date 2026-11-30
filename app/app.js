@@ -2,7 +2,7 @@ import { createClient } from "https://esm.sh/genlayer-js";
 import { studionet } from "https://esm.sh/genlayer-js/chains";
 
 // ---- Config ------------------------------------------------------------
-const CONTRACT_ADDRESS = "0x972372A5F7513158E2bae204e553400299D253B9";
+const CONTRACT_ADDRESS = "0xc2Ae4d0FbB677F0CbB266fA8166a2dfD223Cbc30";
 const GITHUB_URL = "https://github.com/fulede9394/genlayer-citecheck";
 const EXPLORER_URL = "https://explorer-studio.genlayer.com/address/" + CONTRACT_ADDRESS;
 const WEI = 10n ** 18n;
